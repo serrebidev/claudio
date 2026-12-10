@@ -94,12 +94,18 @@ func MusePluginManifest(executablePath string) []byte {
 
 // WriteMusePlugin writes (or rewrites) the claudio Muse plugin bundle in
 // dir. It refuses to overwrite a bundle whose manifest names another
-// plugin, so install never silently replaces the user's own plugin (which
-// a later uninstall would then delete).
+// plugin, and refuses to adopt a non-empty directory that has no claudio
+// manifest at all, so install never silently replaces the user's own
+// files (which a later uninstall would then delete).
 func WriteMusePlugin(dir, executablePath string) error {
 	manifest := filepath.Join(dir, museManifestPath)
-	if _, err := os.Stat(manifest); err == nil && !HasMusePlugin(dir) {
-		return fmt.Errorf("refusing to overwrite %s: not written by claudio", manifest)
+	if !HasMusePlugin(dir) {
+		if _, err := os.Stat(manifest); err == nil {
+			return fmt.Errorf("refusing to overwrite %s: not written by claudio", manifest)
+		}
+		if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
+			return fmt.Errorf("refusing to adopt %s: directory is not empty and has no claudio manifest", dir)
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(manifest), 0o755); err != nil {
 		return fmt.Errorf("failed to create plugin directory: %w", err)
@@ -119,11 +125,22 @@ func HasMusePlugin(dir string) bool {
 	return json.Unmarshal(data, &m) == nil && m.Name == MusePluginName
 }
 
-// RemoveMusePlugin deletes the bundle in dir when claudio wrote it. A
-// missing bundle, or one claudio did not write, is left alone.
+// RemoveMusePlugin deletes the manifest claudio wrote in dir, then prunes
+// the bundle directories only if they are empty. Anything else in the
+// directory (files the user added, or a bundle claudio did not write) is
+// left alone; uninstall never recursively deletes a directory it cannot
+// prove is entirely claudio's.
 func RemoveMusePlugin(dir string) error {
 	if !HasMusePlugin(dir) {
 		return nil
 	}
-	return os.RemoveAll(dir)
+	manifest := filepath.Join(dir, museManifestPath)
+	if err := os.Remove(manifest); err != nil {
+		return err
+	}
+	// os.Remove refuses a non-empty directory, which is exactly the guard
+	// wanted here: leftover files keep their directories.
+	_ = os.Remove(filepath.Dir(manifest))
+	_ = os.Remove(dir)
+	return nil
 }

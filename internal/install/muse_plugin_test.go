@@ -163,3 +163,46 @@ func TestMuseConfigPaths(t *testing.T) {
 		t.Errorf("muse registry = %d hooks, want %d", len(got), len(MuseHooks))
 	}
 }
+
+func TestWriteMusePluginRefusesNonEmptyDirWithoutManifest(t *testing.T) {
+	dir := t.TempDir()
+	foreign := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(foreign, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteMusePlugin(dir, "claudio"); err == nil {
+		t.Error("expected refusal to adopt a non-empty directory with no claudio manifest")
+	}
+	if HasMusePlugin(dir) {
+		t.Error("refused directory reported as claudio's")
+	}
+	if data, err := os.ReadFile(foreign); err != nil || string(data) != "mine" {
+		t.Errorf("foreign file after refused install = %q, %v", data, err)
+	}
+	// An empty directory is still fine to install into.
+	empty := t.TempDir()
+	if err := WriteMusePlugin(empty, "claudio"); err != nil {
+		t.Errorf("install into empty directory refused: %v", err)
+	}
+}
+
+func TestRemoveMusePluginLeavesForeignFiles(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "claudio")
+	if err := WriteMusePlugin(dir, "claudio"); err != nil {
+		t.Fatal(err)
+	}
+	// Files the user adds to the bundle after install are not claudio's.
+	foreign := filepath.Join(dir, "my-sounds.txt")
+	if err := os.WriteFile(foreign, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveMusePlugin(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, museManifestPath)); !os.IsNotExist(err) {
+		t.Error("RemoveMusePlugin left claudio's manifest behind")
+	}
+	if data, err := os.ReadFile(foreign); err != nil || string(data) != "mine" {
+		t.Errorf("foreign file after uninstall = %q, %v; uninstall must not delete it", data, err)
+	}
+}
